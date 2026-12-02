@@ -267,6 +267,35 @@ def _dominant_angle(pts, r):
     return float(np.average(angles[near], weights=weights[near])) if near.any() else float(peak)
 
 
+def _shear(pts, r):
+    if len(pts) < 6:
+        return 0.0
+    tree = cKDTree(pts)
+    k = min(7, len(pts))
+    dist, idx = tree.query(pts, k=k)
+    vals, weights = [], []
+    for i in range(len(pts)):
+        for dd, j in zip(dist[i][1:], idx[i][1:]):
+            if dd < 1.5 * r or dd > 8 * r:
+                continue
+            dy = pts[j, 0] - pts[i, 0]
+            dx = pts[j, 1] - pts[i, 1]
+            if dy < 0:
+                dx, dy = -dx, -dy
+            if dy < 1.5 * r or abs(dx) > 0.4 * dy:
+                continue
+            vals.append(dx / dy)
+            weights.append(1.0 / dd)
+    if len(vals) < 5:
+        return 0.0
+    vals, weights = np.array(vals), np.array(weights)
+    hist, edges = np.histogram(vals, bins=80, range=(-0.4, 0.4), weights=weights)
+    hist = np.convolve(hist, np.ones(5) / 5, mode="same")
+    peak = (edges[np.argmax(hist)] + edges[np.argmax(hist) + 1]) / 2
+    near = np.abs(vals - peak) < 0.04
+    return float(np.average(vals[near], weights=weights[near])) if near.any() else float(peak)
+
+
 def _rotate(pts, center, deg):
     t = np.radians(deg)
     cy, cx = center
@@ -275,12 +304,25 @@ def _rotate(pts, center, deg):
     return np.c_[cy + x * np.sin(t) + y * np.cos(t), cx + x * np.cos(t) - y * np.sin(t)]
 
 
-def decode(image):
+def _decode(image, loose=False):
     pts, r, scale = _prepare(image)
     angle = _dominant_angle(pts, r) if len(pts) else 0.0
     center = pts.mean(axis=0) if len(pts) else np.zeros(2)
     if abs(angle) > 0.4:
         pts = _rotate(pts, center, -angle)
+    sh = _shear(pts, r)
+    if 0.02 < abs(sh) < 0.35:
+        pts = pts.copy()
+        pts[:, 1] = pts[:, 1] - sh * (pts[:, 0] - center[0])
+    u0 = _unit_spacing(pts, r) if len(pts) >= 6 else None
+    if u0:
+        for g in _cluster_1d(pts[:, 0], 1.6 * u0):
+            if len(g) < 6:
+                continue
+            g = np.array(g)
+            a = _dominant_angle(pts[g], r)
+            if 0.3 < abs(a) < 8:
+                pts[g] = _rotate(pts[g], pts[g].mean(axis=0), -a)
     empty = {"text": "", "detections": [], "quality": 0.0, "n_dots": int(len(pts)), "n_cells": 0}
     if len(pts) == 0:
         return empty
@@ -325,7 +367,7 @@ def decode(image):
                 slots.append(slot)
         idxs = np.array(idxs)
         slots = np.array(slots)
-        col_groups = _cluster_1d(pts[idxs, 1], thr)
+        col_groups = _cluster_1d(pts[idxs, 1], min(1.25 * r, 0.3 * s) if loose else thr)
         cols = sorted([(pts[idxs[g], 1].mean(), [(idxs[q], slots[q]) for q in g]) for g in col_groups], key=lambda c: c[0])
         line_cols.append((top, cols))
         cx = np.array([c[0] for c in cols])
@@ -453,3 +495,13 @@ def decode(image):
         "n_cells": total,
         "params": {"r": round(r, 2), "s": round(s, 2), "d": round(d, 2), "P": round(P, 2), "angulo": round(angle, 2)},
     }
+
+
+
+def decode(image):
+    best = None
+    for loose in (False, True):
+        res = _decode(image, loose)
+        if best is None or res.get("quality", 0) > best.get("quality", 0) + 0.01:
+            best = res
+    return best
