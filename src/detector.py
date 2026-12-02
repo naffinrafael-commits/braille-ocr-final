@@ -172,7 +172,8 @@ def detect(image, mode="auto"):
     notes = []
     c = cfg()["auto"]
     min_cells = c.get("grid_min_cells", 4)
-    base = to_pil(image)
+    base_photo = to_pil(image)
+    base = base_photo
     if max(base.size) < c.get("grid_min_side", 1600):
         k = c.get("grid_min_side", 1600) / max(base.size)
         base = base.resize((round(base.width * k), round(base.height * k)), Image.LANCZOS)
@@ -202,10 +203,25 @@ def detect(image, mode="auto"):
         if not available(m):
             continue
         try:
-            res = detect(image, m)
-            if res["detections"]:
-                res["notes"] = notes + [f"imagem tratada como foto: usado {m}"]
-                return res
+            from src.postprocess import detections_to_text
+            best_res, best_score, base_score = None, -1.0, None
+            for angle in c.get("photo_rotations", [0, 90, 270, 180]):
+                res = detect(base_photo.rotate(angle, expand=True) if angle else base_photo, m)
+                if not res["detections"]:
+                    if angle == 0:
+                        base_score = 0.0
+                    continue
+                txt = detections_to_text(res["detections"])
+                score = len(res["detections"]) * res.get("quality", 0) * max(_plausible(txt), 0.05)
+                if angle == 0:
+                    base_score = score
+                    best_res, best_score = dict(res, rotation=0), score
+                elif score > max(best_score, (base_score or 0) * c.get("photo_rotation_gain", 1.3)):
+                    best_res, best_score = dict(res, rotation=angle), score
+            if best_res is not None:
+                extra = [f"imagem girada {best_res['rotation']} graus antes da leitura"] if best_res["rotation"] else []
+                best_res["notes"] = notes + [f"imagem tratada como foto: usado {m}"] + extra
+                return best_res
         except Exception as e:
             notes.append(f"{m} falhou: {e}")
     grid = grid or {"text": "", "detections": [], "quality": 0.0, "method": "grade", "n_cells": 0}

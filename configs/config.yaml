@@ -16,6 +16,8 @@ auto:
   grid_min_text: 0.8
   grid_min_side: 1600
   grid_rotations: [0, 90, 270, 180]
+  photo_rotations: [0, 90, 270, 180]
+  photo_rotation_gain: 1.3
   photo_order: ["yolo11", "yolo26", "duas_etapas"]
 
 feedback:
