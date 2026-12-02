@@ -196,14 +196,16 @@ def detect(image, mode="auto"):
             best, best_key = g, key
     if best is not None:
         if best["rotation"]:
-            notes.append(f"imagem girada {best['rotation']} graus antes da leitura")
-        best["notes"] = notes
-        return best
+            best.setdefault("notes", []).append(f"imagem girada {best['rotation']} graus antes da leitura")
+        if best["quality"] >= c.get("grid_confident", 0.85):
+            best["notes"] = notes + best.get("notes", [])
+            return best
+    from src.postprocess import detections_to_text
+    photo = None
     for m in c.get("photo_order", ["yolo11", "yolo26", "duas_etapas"]):
         if not available(m):
             continue
         try:
-            from src.postprocess import detections_to_text
             best_res, best_score, base_score = None, -1.0, None
             for angle in c.get("photo_rotations", [0, 90, 270, 180]):
                 res = detect(base_photo.rotate(angle, expand=True) if angle else base_photo, m)
@@ -211,8 +213,7 @@ def detect(image, mode="auto"):
                     if angle == 0:
                         base_score = 0.0
                     continue
-                txt = detections_to_text(res["detections"])
-                score = len(res["detections"]) * res.get("quality", 0) * max(_plausible(txt), 0.05)
+                score = len(res["detections"]) * res.get("quality", 0) * max(_plausible(detections_to_text(res["detections"])), 0.05)
                 if angle == 0:
                     base_score = score
                     best_res, best_score = dict(res, rotation=0), score
@@ -220,10 +221,19 @@ def detect(image, mode="auto"):
                     best_res, best_score = dict(res, rotation=angle), score
             if best_res is not None:
                 extra = [f"imagem girada {best_res['rotation']} graus antes da leitura"] if best_res["rotation"] else []
-                best_res["notes"] = notes + [f"imagem tratada como foto: usado {m}"] + extra
-                return best_res
+                best_res["notes"] = [f"imagem tratada como foto: usado {m}"] + extra
+                photo = (best_res, best_score)
+                break
         except Exception as e:
             notes.append(f"{m} falhou: {e}")
+    if best is not None:
+        grid_score = best["n_cells"] * best["quality"] * _plausible(best.get("text") or "")
+        if photo is None or grid_score >= photo[1]:
+            best["notes"] = notes + best.get("notes", [])
+            return best
+    if photo is not None:
+        photo[0]["notes"] = notes + photo[0]["notes"]
+        return photo[0]
     grid = grid or {"text": "", "detections": [], "quality": 0.0, "method": "grade", "n_cells": 0}
     grid["notes"] = notes
     return grid

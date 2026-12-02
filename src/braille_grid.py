@@ -98,6 +98,10 @@ def _find_dots(ink):
     for label_id, sl, comp, area, rnd in info:
         if area < max(2.0, 0.3 * a_med):
             continue
+        h = sl[0].stop - sl[0].start
+        w = sl[1].stop - sl[1].start
+        if a_med >= 40 and (area < 0.6 * a_med or min(h, w) < 1.4 * r):
+            continue
         if rnd and area <= 1.8 * a_med:
             ys, xs = np.nonzero(comp)
             pts.append((ys.mean() + sl[0].start, xs.mean() + sl[1].start))
