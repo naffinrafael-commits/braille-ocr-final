@@ -152,6 +152,16 @@ def detect_grid(image):
     return res
 
 
+def _plausible(text):
+    chars = [ch for ch in text if not ch.isspace()]
+    if not chars:
+        return 0.0
+    letters = [ch.lower() for ch in chars if ch.isalpha()]
+    if len(set(letters)) < min(5, max(3 if len(letters) >= 5 else 2, len(letters) // 4)):
+        return 0.0
+    return sum(ch.isalpha() and ch.isascii() or ch in "áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ" for ch in chars) / len(chars)
+
+
 def detect(image, mode="auto"):
     if mode == "grade":
         return detect_grid(image)
@@ -160,15 +170,34 @@ def detect(image, mode="auto"):
     if mode == "duas_etapas":
         return detect_two_stage(image)
     notes = []
-    grid = None
-    try:
-        grid = detect_grid(image)
-    except Exception as e:
-        notes.append(f"leitura por grade falhou: {e}")
     c = cfg()["auto"]
-    if grid and grid.get("n_cells", 0) > 0 and grid.get("quality", 0) >= c["grid_min_quality"]:
-        grid["notes"] = notes
-        return grid
+    min_cells = c.get("grid_min_cells", 4)
+    base = to_pil(image)
+    if max(base.size) < c.get("grid_min_side", 1600):
+        k = c.get("grid_min_side", 1600) / max(base.size)
+        base = base.resize((round(base.width * k), round(base.height * k)), Image.LANCZOS)
+    grid, best, best_key = None, None, None
+    for order, angle in enumerate(c.get("grid_rotations", [0, 90, 270, 180])):
+        try:
+            g = detect_grid(base.rotate(angle, expand=True) if angle else base)
+        except Exception as e:
+            notes.append(f"leitura por grade falhou em {angle} graus: {e}")
+            continue
+        g["rotation"] = angle
+        g["scale"] = base.width / to_pil(image).width
+        if grid is None:
+            grid = g
+        plaus = _plausible(g.get("text") or "")
+        if g.get("n_cells", 0) < min_cells or g.get("quality", 0) < c["grid_min_quality"] or plaus < c.get("grid_min_text", 0.8):
+            continue
+        key = (round(g["n_cells"] * g["quality"] * plaus, 2), -order)
+        if best_key is None or key > best_key:
+            best, best_key = g, key
+    if best is not None:
+        if best["rotation"]:
+            notes.append(f"imagem girada {best['rotation']} graus antes da leitura")
+        best["notes"] = notes
+        return best
     for m in c.get("photo_order", ["yolo11", "yolo26", "duas_etapas"]):
         if not available(m):
             continue

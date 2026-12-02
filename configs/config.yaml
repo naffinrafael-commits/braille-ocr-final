@@ -12,6 +12,10 @@ model:
 
 auto:
   grid_min_quality: 0.6
+  grid_min_cells: 4
+  grid_min_text: 0.8
+  grid_min_side: 1600
+  grid_rotations: [0, 90, 270, 180]
   photo_order: ["yolo11", "yolo26", "duas_etapas"]
 
 feedback:
